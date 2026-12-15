@@ -1,9 +1,10 @@
-import { CarPhysics } from "./carPhysics.js?v=22";
-import { ClassicDriveScene } from "./scene.js?v=22";
-import { TRACK_DEFS, TrackSystem } from "./tracks.js?v=22";
-import { CyberAudioEngine } from "./audio.js?v=22";
-import { OpponentWallSystem } from "./arena.js?v=22";
-import { TronGridArena } from "./tronGridArena.js?v=22";
+import { CarPhysics } from "./carPhysics.js?v=23";
+import { ClassicDriveScene } from "./scene.js?v=23";
+import { TRACK_DEFS, TrackSystem } from "./tracks.js?v=23";
+import { CyberAudioEngine } from "./audio.js?v=23";
+import { OpponentWallSystem } from "./arena.js?v=23";
+import { TronGridArena } from "./tronGridArena.js?v=23";
+import { ArenaNetClient } from "./netClient.js?v=23";
 
 const canvas = document.getElementById("scene-canvas");
 const loadingBadge = document.getElementById("loading-badge");
@@ -15,6 +16,7 @@ const hudAlt = document.getElementById("hud-alt");
 const hudLap = document.getElementById("hud-lap");
 const hudGrav = document.getElementById("hud-grav");
 const hudTakedowns = document.getElementById("hud-takedowns");
+const hudNet = document.getElementById("hud-net");
 const arenaBanner = document.getElementById("arena-banner");
 const steerDot = document.getElementById("steer-dot");
 
@@ -23,6 +25,7 @@ const btnLights = document.getElementById("btn-lights");
 const btnSound = document.getElementById("btn-sound");
 const btnReset = document.getElementById("btn-reset");
 const btnBike = document.getElementById("btn-bike");
+const btnNet = document.getElementById("btn-net");
 const btnMood = document.getElementById("btn-mood");
 const swatches = document.querySelectorAll(".swatch");
 const trackBtns = document.querySelectorAll(".track-btn");
@@ -33,6 +36,7 @@ const phys = new CarPhysics();
 const audio = new CyberAudioEngine();
 const arena3d = new OpponentWallSystem();
 const gridArena = new TronGridArena();
+const net = new ArenaNetClient();
 const scene = new ClassicDriveScene(canvas, () => {
   if (loadingBadge) loadingBadge.classList.add("hidden");
 });
@@ -81,6 +85,7 @@ function loadTrack(trackId) {
     accum = 0;
     showArenaBanner(gridArena.statusBanner, 2.8);
   } else {
+    if (net.status !== "offline") net.disconnect();
     gridArena.active = false;
     phys.reset(start.x, start.z, start.yaw, start.y);
     scene.resetCamera(start.yaw, 0);
@@ -101,6 +106,10 @@ function loadTrack(trackId) {
 
 function resetCar() {
   if (gridArena.active) {
+    if (net.status === "online") {
+      net.sendReset();
+      return;
+    }
     gridArena.reset(scene.activeAccentHex, true);
     scene.resetCamera(0, 0);
     gridArena.buildRenderPose(renderPose);
@@ -217,6 +226,32 @@ function toggleBikeUI() {
   setBikeMode(scene.vehicleMode !== "tron", true);
 }
 
+function toggleOnlineUI() {
+  if (net.status === "online" || net.status === "connecting") {
+    net.disconnect();
+    showArenaBanner("DISCONNECTED — LOCAL SOLO ARENA", 1.8);
+    return;
+  }
+  if (!trackSys.isGridArena) loadTrack("grid");
+  net.connect(null, scene.activeAccentHex);
+}
+
+net.onStatusChange = (status) => {
+  if (btnNet) {
+    btnNet.classList.toggle("net-active", status === "online");
+    btnNet.textContent =
+      status === "online" ? "🌐 Online" : status === "connecting" ? "🌐 Connecting…" : "🌐 Go Online";
+  }
+  if (hudNet) {
+    hudNet.classList.toggle("hidden", status === "offline");
+    hudNet.classList.toggle("err", status === "error");
+    if (status === "error") {
+      hudNet.textContent = "SERVER OFFLINE (4181)";
+      showArenaBanner("RUN node server.mjs (PORT 4181) FOR ONLINE PVP", 2.8);
+    }
+  }
+};
+
 window.addEventListener("keydown", (e) => {
   audio.init();
   const c = e.code;
@@ -227,6 +262,7 @@ window.addEventListener("keydown", (e) => {
   else if (c === "Space") { e.preventDefault(); input.handbrake = true; }
   else if (c === "KeyE" && !e.repeat) { flipQueued = true; }
   else if (c === "KeyT" && !e.repeat) { toggleBikeUI(); }
+  else if (c === "KeyO" && !e.repeat) { toggleOnlineUI(); }
   else if (c === "KeyG" && !e.repeat) { cycleMoodUI(); }
   else if (c === "KeyC" && !e.repeat) { cycleCamera(); }
   else if (c === "KeyH" && !e.repeat) { toggleLightsUI(); }
@@ -287,6 +323,7 @@ if (btnLights) btnLights.addEventListener("click", toggleLightsUI);
 if (btnSound) btnSound.addEventListener("click", toggleSoundUI);
 if (btnReset) btnReset.addEventListener("click", resetCar);
 if (btnBike) btnBike.addEventListener("click", () => { audio.init(); toggleBikeUI(); });
+if (btnNet) btnNet.addEventListener("click", () => { audio.init(); toggleOnlineUI(); });
 if (btnMood) btnMood.addEventListener("click", () => { audio.init(); cycleMoodUI(); });
 
 trackBtns.forEach((tb) => {
@@ -305,6 +342,7 @@ swatches.forEach((sw) => {
     gridArena.playerColorHex = scene.activeAccentHex;
     const gpPlayer = gridArena.getPlayer();
     if (gpPlayer) gpPlayer.colorHex = scene.activeAccentHex;
+    if (net.status === "online") net.sendColor(scene.activeAccentHex);
   });
 });
 
@@ -387,6 +425,24 @@ let lastLap = "";
 let lastDotPct = -1;
 let lastGrav = "";
 let lastTakedowns = -1;
+let lastNetLabel = "";
+
+function handleArenaEvents(evList, localSlotId = 0) {
+  for (let i = 0; i < evList.length; i++) {
+    const ev = evList[i];
+    const isMe = ev.isPlayer || ev.riderId === localSlotId;
+    if (ev.type === "crash") {
+      scene.spawnDerezzExplosion(ev.x, ev.y, ev.z, ev.colorHex);
+      scene.addTrauma(isMe ? 0.44 : 0.26);
+      audio.playTakedown(isMe);
+      showArenaBanner(isMe ? gridArena.statusBanner : `${ev.name} DEREZZED!`, 2.0);
+    } else if (ev.type === "victory") {
+      showArenaBanner(gridArena.statusBanner, 2.4);
+    } else if (ev.type === "hop" && isMe) {
+      audio.playHop();
+    }
+  }
+}
 
 scene.startLoop((dt) => {
   const gp = readGamepadInput();
@@ -413,6 +469,20 @@ scene.startLoop((dt) => {
     }
   }
 
+  // Online Authoritative Reconciliation before stepping local prediction
+  if (gridArena.active && net.status === "online") {
+    const prevRound = gridArena.round;
+    net.syncArenaState(gridArena);
+    if (net.netEvents.length > 0) {
+      handleArenaEvents(net.netEvents, net.slotId);
+      net.netEvents.length = 0;
+    }
+    if (gridArena.round !== prevRound) {
+      scene.resetCamera(0, 0);
+      showArenaBanner(gridArena.statusBanner, 2.2);
+    }
+  }
+
   // Fixed-Step Physics Accumulator (`120 Hz`) + Pose Interpolation (`physics-tuning`)
   accum += dt;
   let steps = 0;
@@ -430,23 +500,17 @@ scene.startLoop((dt) => {
       const pBefore = gridArena.getPlayer();
       const prevYaw = pBefore ? pBefore.yaw : 0;
       const prevRound = gridArena.round;
-      gridArena.step(FIXED_DT, stepInput);
+
+      if (net.status === "online") {
+        net.stepPredictedInput(FIXED_DT, stepInput, gridArena);
+      } else {
+        gridArena.step(FIXED_DT, stepInput);
+        handleArenaEvents(gridArena.events, 0);
+      }
+
       const pAfter = gridArena.getPlayer();
       if (pAfter && pAfter.alive && pAfter.yaw !== prevYaw && prevRound === gridArena.round) {
         audio.playGridTurn();
-      }
-      for (let i = 0; i < gridArena.events.length; i++) {
-        const ev = gridArena.events[i];
-        if (ev.type === "crash") {
-          scene.spawnDerezzExplosion(ev.x, ev.y, ev.z, ev.colorHex);
-          scene.addTrauma(ev.isPlayer ? 0.44 : 0.26);
-          audio.playTakedown(ev.isPlayer);
-          showArenaBanner(ev.isPlayer ? gridArena.statusBanner : `${ev.name} DEREZZED!`, 2.0);
-        } else if (ev.type === "victory") {
-          showArenaBanner(gridArena.statusBanner, 2.4);
-        } else if (ev.type === "hop" && ev.isPlayer) {
-          audio.playHop();
-        }
       }
       if (gridArena.round !== prevRound) {
         scene.resetCamera(0, 0);
@@ -478,6 +542,7 @@ scene.startLoop((dt) => {
   if (steps === 5) accum = 0;
 
   if (gridArena.active) {
+    if (net.status === "online") net.interpolateRemotes(gridArena);
     gridArena.buildRenderPose(renderPose);
   } else {
     if (didRecover) {
@@ -517,15 +582,16 @@ scene.startLoop((dt) => {
   audio.update(dt, renderPose, stepInput.throttle);
 
   // Event / Change-Gated HUD Updates
-  const kmh = renderPose.kmh;
+  const hudSrc = gridArena.active ? renderPose : phys;
+  const kmh = hudSrc.kmh;
   if (hudSpeed && kmh !== lastKmh) {
     lastKmh = kmh;
     hudSpeed.textContent = String(kmh);
   }
-  if (hudGear && renderPose.gear !== lastGear) {
-    lastGear = renderPose.gear;
-    hudGear.textContent = renderPose.gear;
-    hudGear.classList.toggle("rev", renderPose.gear === "R");
+  if (hudGear && hudSrc.gear !== lastGear) {
+    lastGear = hudSrc.gear;
+    hudGear.textContent = hudSrc.gear;
+    hudGear.classList.toggle("rev", hudSrc.gear === "R");
   }
   const deg = Math.round((renderPose.steerAngle * 180) / Math.PI);
   const steerStr = `${deg > 0 ? "+" : ""}${deg}°`;
@@ -533,9 +599,9 @@ scene.startLoop((dt) => {
     lastSteerStr = steerStr;
     hudSteer.textContent = steerStr;
   }
-  if (hudRpm && renderPose.wheelRpm !== lastRpm) {
-    lastRpm = renderPose.wheelRpm;
-    hudRpm.textContent = String(renderPose.wheelRpm);
+  if (hudRpm && hudSrc.wheelRpm !== lastRpm) {
+    lastRpm = hudSrc.wheelRpm;
+    hudRpm.textContent = String(hudSrc.wheelRpm);
   }
   const altStr = `${Math.round(renderPose.y)}m`;
   if (hudAlt && altStr !== lastAlt) {
@@ -552,15 +618,25 @@ scene.startLoop((dt) => {
     lastDotPct = dotPct;
     steerDot.style.left = `${dotPct}%`;
   }
-  if (hudGrav && renderPose.gravityMode !== lastGrav) {
-    lastGrav = renderPose.gravityMode;
-    hudGrav.textContent = `GRAVITY: ${renderPose.gravityMode}`;
-    hudGrav.classList.toggle("wall", renderPose.gravityMode === "90° WALL");
-    hudGrav.classList.toggle("inverted", renderPose.gravityMode === "INVERTED");
+  if (hudGrav && hudSrc.gravityMode !== lastGrav) {
+    lastGrav = hudSrc.gravityMode;
+    hudGrav.textContent = `GRAVITY: ${hudSrc.gravityMode}`;
+    hudGrav.classList.toggle("wall", hudSrc.gravityMode === "90° WALL");
+    hudGrav.classList.toggle("inverted", hudSrc.gravityMode === "INVERTED");
   }
   const tkCount = gridArena.active ? gridArena.takedowns : arena3d.takedowns;
   if (hudTakedowns && tkCount !== lastTakedowns) {
     lastTakedowns = tkCount;
     hudTakedowns.textContent = `WALL HITS: ${tkCount}`;
+  }
+  if (hudNet && net.status === "online") {
+    const netLabel = `LIVE ${net.humans}P • ${net.pingMs}ms • ERR ${net.lastReconcileErrCm}cm`;
+    if (netLabel !== lastNetLabel) {
+      lastNetLabel = netLabel;
+      hudNet.textContent = netLabel;
+    }
+  } else if (hudNet && net.status === "connecting" && lastNetLabel !== "CONNECTING…") {
+    lastNetLabel = "CONNECTING…";
+    hudNet.textContent = lastNetLabel;
   }
 });

@@ -224,8 +224,35 @@ body,
 }
 
 .takedown-pill.hidden,
+.net-pill.hidden,
 .arena-banner.hidden {
   display: none;
+}
+
+.net-pill {
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(52, 211, 153, 0.55);
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.net-pill.err {
+  border-color: rgba(248, 113, 113, 0.6);
+  background: rgba(239, 68, 68, 0.18);
+  color: #fca5a5;
+}
+
+.tool-btn.net-active {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.3), rgba(0, 240, 255, 0.25));
+  color: #6ee7b7;
+  border-color: #34d399;
+  box-shadow: 0 0 12px rgba(16, 185, 129, 0.4);
 }
 
 .arena-banner {

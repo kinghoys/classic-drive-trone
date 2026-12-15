@@ -64,11 +64,7 @@ export class TronGridArena {
     this.roundState = "racing"; // "racing" | "eliminated" | "victory"
     this.roundTimer = 0;
     this.statusBanner = "";
-    this.turnCooldown = 0;
-    this.queuedTurn = 0; // -1 right, +1 left
-    this.prevLeft = false;
-    this.prevRight = false;
-    this.prevHop = false;
+    this.localSlotId = 0;
 
     this.riders = [];
     this.events = []; // { type: "crash" | "victory" | "hop", x, y, z, colorHex, name, isPlayer }
@@ -82,6 +78,7 @@ export class TronGridArena {
     return {
       id: cfg.id,
       isPlayer,
+      isHuman: Boolean(isPlayer),
       name: cfg.name,
       colorHex: cfg.colorHex,
       x: cfg.x,
@@ -107,15 +104,22 @@ export class TronGridArena {
       alive: true,
       dissolveTimer: 0, // > 0 means crashed and wall is dissolving
       wallActive: true,
+      turnCooldown: 0,
+      queuedTurn: 0,
+      prevLeft: false,
+      prevRight: false,
+      prevHop: false,
+      lastAckSeq: 0,
       polyline: [
         { x: rx, z: rz },
         { x: rx, z: rz },
       ],
       aiTurnTimer: 1.0 + (cfg.id % 3) * 0.45,
+      aiScanTimer: 0.04 * (cfg.id % 4),
     };
   }
 
-  reset(playerColorHex = this.playerColorHex, keepScore = false) {
+  reset(playerColorHex = this.playerColorHex, keepScore = false, humanSlots = [0]) {
     this.playerColorHex = playerColorHex || "#00f0ff";
     if (!keepScore) {
       this.round = 1;
@@ -124,20 +128,19 @@ export class TronGridArena {
     this.roundState = "racing";
     this.roundTimer = 0;
     this.statusBanner = `ROUND ${this.round} — CUT OFF RIVALS!`;
-    this.turnCooldown = 0;
-    this.queuedTurn = 0;
     this.events.length = 0;
 
+    const humanSet = new Set(humanSlots);
     const player = this._makeRider(
-      { id: 0, name: "PLAYER", colorHex: this.playerColorHex, x: 0, z: 54, dirIdx: 0, baseSpeed: 30 },
-      true
+      { id: 0, name: "PLAYER-1", colorHex: this.playerColorHex, x: 0, z: 54, dirIdx: 0, baseSpeed: 30 },
+      humanSet.has(0)
     );
-    const bots = OPPONENT_CONFIGS.map((cfg) => this._makeRider(cfg, false));
+    const bots = OPPONENT_CONFIGS.map((cfg) => this._makeRider(cfg, humanSet.has(cfg.id)));
     this.riders = [player, ...bots];
   }
 
   getPlayer() {
-    return this.riders[0] || null;
+    return this.riders[this.localSlotId] || this.riders[0] || null;
   }
 
   _turnRider(r, turnDelta) {
@@ -230,7 +233,11 @@ export class TronGridArena {
 
   _stepAI(r, dt) {
     r.aiTurnTimer -= dt;
-    const lookDist = Math.max(11, r.speed * 0.48);
+    r.aiScanTimer -= dt;
+    if (r.aiScanTimer > 0) return;
+    r.aiScanTimer = 0.13;
+
+    const lookDist = Math.max(10, r.speed * 0.42);
     const fwdClear = this._probeClearance(r, r.dirIdx, lookDist + 8);
     const leftDir = (r.dirIdx + 1) & 3;
     const rightDir = (r.dirIdx + 3) & 3;
@@ -239,7 +246,6 @@ export class TronGridArena {
       const leftClear = this._probeClearance(r, leftDir, 42);
       const rightClear = this._probeClearance(r, rightDir, 42);
       if (Math.max(leftClear, rightClear) < 5.0 && r.hopCooldown <= 0 && r.hopY <= 0.01) {
-        // Emergency Tactical Hop over an incoming wall!
         r.hopVy = 11.4;
         r.hopCooldown = 2.0;
         this.events.push({ type: "hop", x: r.x, y: 0.4, z: r.z, colorHex: r.colorHex, isPlayer: false });
@@ -250,10 +256,9 @@ export class TronGridArena {
       } else {
         this._turnRider(r, Math.random() < 0.5 ? +1 : -1);
       }
-      r.aiTurnTimer = 0.45 + Math.random() * 1.1;
+      r.aiTurnTimer = 0.5 + Math.random() * 1.1;
     } else if (r.aiTurnTimer <= 0) {
       r.aiTurnTimer = 1.4 + Math.random() * 1.8;
-      // Tactical turning to cut across paths or stay away from outer walls
       const leftClear = this._probeClearance(r, leftDir, 36);
       const rightClear = this._probeClearance(r, rightDir, 36);
       if (leftClear > 14 && (leftClear >= rightClear || Math.random() < 0.45)) {
@@ -263,7 +268,6 @@ export class TronGridArena {
       }
     }
 
-    // Subtle boost bursts when chasing in open lanes
     r.isBoosting = fwdClear > 26 && r.boostEnergy > 35 && Math.random() < 0.08;
   }
 
@@ -278,73 +282,139 @@ export class TronGridArena {
       z: r.z,
       colorHex: r.colorHex,
       name: r.name,
-      isPlayer: r.isPlayer,
+      isPlayer: r.id === this.localSlotId,
+      riderId: r.id,
       reason,
     });
 
-    if (!r.isPlayer) {
+    const aliveHumans = this.riders.filter((o) => o.isHuman && o.alive);
+    const aliveBots = this.riders.filter((o) => !o.isHuman && o.alive);
+    const aliveAll = this.riders.filter((o) => o.alive);
+
+    if (r.id !== this.localSlotId) {
       this.takedowns += 1;
-      const aliveBots = this.riders.filter((o) => !o.isPlayer && o.alive).length;
-      if (aliveBots === 0 && this.roundState === "racing") {
+    }
+
+    if (aliveAll.length <= 1 && this.roundState === "racing") {
+      if (aliveHumans.length >= 1) {
         this.roundState = "victory";
         this.roundTimer = 2.4;
-        this.statusBanner = `ROUND ${this.round} CLEARED! ALL RIVALS DEREZZED!`;
-        this.events.push({ type: "victory", x: r.x, y: r.y, z: r.z, colorHex: this.playerColorHex, isPlayer: true });
+        this.statusBanner = `ROUND ${this.round} CLEARED! ${aliveHumans[0].name} WINS!`;
+        this.events.push({ type: "victory", x: r.x, y: r.y, z: r.z, colorHex: aliveHumans[0].colorHex, isPlayer: true });
+      } else {
+        this.roundState = "eliminated";
+        this.roundTimer = 2.1;
+        this.statusBanner = `${reason} — RESPAWNING…`;
       }
-    } else {
+    } else if (r.isHuman && aliveHumans.length === 0 && this.roundState === "racing") {
       this.roundState = "eliminated";
       this.roundTimer = 2.1;
       this.statusBanner = `${reason} — RESPAWNING…`;
+    } else if (!r.isHuman && aliveBots.length === 0 && aliveHumans.length === 1 && this.roundState === "racing") {
+      this.roundState = "victory";
+      this.roundTimer = 2.4;
+      this.statusBanner = `ROUND ${this.round} CLEARED! ALL RIVALS DEREZZED!`;
+      this.events.push({ type: "victory", x: r.x, y: r.y, z: r.z, colorHex: aliveHumans[0].colorHex, isPlayer: true });
     }
   }
 
-  step(dt, input) {
-    if (!this.active || this.riders.length === 0) return;
+  _stepHumanInput(r, inp, dt) {
+    const leftEdge = !!inp.left && !r.prevLeft;
+    const rightEdge = !!inp.right && !r.prevRight;
+    const hopEdge = !!(inp.flip || inp.handbrake) && !r.prevHop;
+    r.prevLeft = !!inp.left;
+    r.prevRight = !!inp.right;
+    r.prevHop = !!(inp.flip || inp.handbrake);
+    if (inp.seq) r.lastAckSeq = inp.seq;
 
+    if (leftEdge) r.queuedTurn = +1;
+    else if (rightEdge) r.queuedTurn = -1;
+
+    r.turnCooldown = Math.max(0, r.turnCooldown - dt);
+    if (r.queuedTurn !== 0 && r.turnCooldown <= 0) {
+      this._turnRider(r, r.queuedTurn);
+      r.queuedTurn = 0;
+      r.turnCooldown = 0.095;
+    }
+
+    if (hopEdge && r.hopCooldown <= 0 && r.hopY <= 0.01) {
+      r.hopVy = 11.8;
+      r.hopCooldown = 1.25;
+      this.events.push({
+        type: "hop",
+        x: r.x,
+        y: 0.45,
+        z: r.z,
+        colorHex: r.colorHex,
+        isPlayer: r.id === this.localSlotId,
+        riderId: r.id,
+      });
+    }
+
+    const wantBoost = !!inp.throttle && r.boostEnergy > 4;
+    const wantSlow = !!inp.brake;
+    r.isBoosting = wantBoost;
+    const targetSpd = wantBoost ? 47 : wantSlow ? 19.5 : 30;
+    r.speed += (targetSpd - r.speed) * Math.min(1, dt * 8);
+  }
+
+  _integrateRiderKinematics(r, dt) {
+    if (r.isBoosting) {
+      r.boostEnergy = Math.max(0, r.boostEnergy - 32 * dt);
+    } else {
+      r.boostEnergy = Math.min(100, r.boostEnergy + 15 * dt);
+    }
+
+    r.hopCooldown = Math.max(0, r.hopCooldown - dt);
+    if (r.hopY > 0 || r.hopVy > 0) {
+      r.hopVy -= 36.0 * dt;
+      r.hopY += r.hopVy * dt;
+      if (r.hopY <= 0) {
+        r.hopY = 0;
+        r.hopVy = 0;
+      }
+    }
+    r.y = r.hopY;
+
+    r.prevX = r.x;
+    r.prevZ = r.z;
+    r.x += r.fx * r.speed * dt;
+    r.z += r.fz * r.speed * dt;
+    r.spin += (r.speed * dt) / 0.36;
+    r.lean += (0 - r.lean) * Math.min(1, dt * 9);
+
+    const rearX = r.x - r.fx * 1.4;
+    const rearZ = r.z - r.fz * 1.4;
+    if (r.polyline.length > 0) {
+      r.polyline[r.polyline.length - 1].x = rearX;
+      r.polyline[r.polyline.length - 1].z = rearZ;
+    }
+  }
+
+  // Client-Side Prediction: steps ONLY local player kinematics for zero-latency feel!
+  predictLocalStep(dt, input, slotId = this.localSlotId) {
+    const r = this.riders[slotId];
+    if (!r || !r.alive) return;
+    this._stepHumanInput(r, input, dt);
+    this._integrateRiderKinematics(r, dt);
+  }
+
+  step(dt, inputOrById) {
+    if (!this.active || this.riders.length === 0) return;
     this.events.length = 0;
 
     if (this.roundState !== "racing") {
       this.roundTimer -= dt;
       if (this.roundTimer <= 0) {
         if (this.roundState === "victory") this.round += 1;
-        this.reset(this.playerColorHex, true);
+        const humanIds = this.riders.filter((o) => o.isHuman).map((o) => o.id);
+        this.reset(this.playerColorHex, true, humanIds);
         return;
       }
     }
 
-    const player = this.getPlayer();
-    const leftEdge = !!input.left && !this.prevLeft;
-    const rightEdge = !!input.right && !this.prevRight;
-    const hopEdge = !!(input.flip || input.handbrake) && !this.prevHop;
-    this.prevLeft = !!input.left;
-    this.prevRight = !!input.right;
-    this.prevHop = !!(input.flip || input.handbrake);
+    const isInputMap = inputOrById && typeof inputOrById === "object" && ("0" in inputOrById || 0 in inputOrById);
 
-    if (leftEdge) this.queuedTurn = +1;
-    else if (rightEdge) this.queuedTurn = -1;
-
-    this.turnCooldown = Math.max(0, this.turnCooldown - dt);
-    if (player && player.alive && this.queuedTurn !== 0 && this.turnCooldown <= 0) {
-      this._turnRider(player, this.queuedTurn);
-      this.queuedTurn = 0;
-      this.turnCooldown = 0.095;
-    }
-
-    // Tactical Hop (`Space` / `E`)
-    if (player && player.alive && hopEdge && player.hopCooldown <= 0 && player.hopY <= 0.01) {
-      player.hopVy = 11.8;
-      player.hopCooldown = 1.25;
-      this.events.push({
-        type: "hop",
-        x: player.x,
-        y: 0.45,
-        z: player.z,
-        colorHex: player.colorHex,
-        isPlayer: true,
-      });
-    }
-
-    // Advance all riders & dissolve fallen walls
     for (let i = 0; i < this.riders.length; i++) {
       const r = this.riders[i];
 
@@ -359,51 +429,17 @@ export class TronGridArena {
         continue;
       }
 
-      if (r.isPlayer) {
-        const wantBoost = !!input.throttle && r.boostEnergy > 4;
-        const wantSlow = !!input.brake;
-        r.isBoosting = wantBoost;
-        const targetSpd = wantBoost ? 47 : wantSlow ? 19.5 : 30;
-        r.speed += (targetSpd - r.speed) * Math.min(1, dt * 8);
+      if (r.isHuman) {
+        const inp = isInputMap ? (inputOrById[r.id] || {}) : (inputOrById || {});
+        this._stepHumanInput(r, inp, dt);
       } else {
         this._stepAI(r, dt);
         const targetSpd = r.isBoosting ? r.baseSpeed + 14 : r.baseSpeed;
         r.speed += (targetSpd - r.speed) * Math.min(1, dt * 5);
       }
 
-      if (r.isBoosting) {
-        r.boostEnergy = Math.max(0, r.boostEnergy - 32 * dt);
-      } else {
-        r.boostEnergy = Math.min(100, r.boostEnergy + 15 * dt);
-      }
+      this._integrateRiderKinematics(r, dt);
 
-      r.hopCooldown = Math.max(0, r.hopCooldown - dt);
-      if (r.hopY > 0 || r.hopVy > 0) {
-        r.hopVy -= 36.0 * dt;
-        r.hopY += r.hopVy * dt;
-        if (r.hopY <= 0) {
-          r.hopY = 0;
-          r.hopVy = 0;
-        }
-      }
-      r.y = r.hopY;
-
-      r.prevX = r.x;
-      r.prevZ = r.z;
-      r.x += r.fx * r.speed * dt;
-      r.z += r.fz * r.speed * dt;
-      r.spin += (r.speed * dt) / 0.36;
-      r.lean += (0 - r.lean) * Math.min(1, dt * 9);
-
-      // Update active stretching wall segment right behind rear wheel
-      const rearX = r.x - r.fx * 1.4;
-      const rearZ = r.z - r.fz * 1.4;
-      if (r.polyline.length > 0) {
-        r.polyline[r.polyline.length - 1].x = rearX;
-        r.polyline[r.polyline.length - 1].z = rearZ;
-      }
-
-      // Check perimeter boundary hit (6m high holo perimeter walls cannot be hopped)
       const noseX = r.x + r.fx * 1.25;
       const noseZ = r.z + r.fz * 1.25;
       if (Math.abs(noseX) >= this.HALF_SIZE || Math.abs(noseZ) >= this.HALF_SIZE) {
@@ -411,7 +447,6 @@ export class TronGridArena {
         continue;
       }
 
-      // Check light wall intersection unless airborne above light wall during Tactical Hop!
       if (r.hopY <= this.WALL_HEIGHT * 0.88) {
         const prevNoseX = r.prevX + r.fx * 1.1;
         const prevNoseZ = r.prevZ + r.fz * 1.1;

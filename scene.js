@@ -171,7 +171,7 @@ export class ClassicDriveScene {
       });
       this.composer = new EffectComposer(this.renderer, rt);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
-      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.36, 0.38, 0.78);
+      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.25, 0.34, 0.86);
       this.composer.addPass(this.bloomPass);
       this.composer.addPass(new OutputPass());
     } catch {
