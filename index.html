@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>CYBER DRIVE — Möbius Gravity Circuits</title>
+  <link rel="stylesheet" href="style.css?v=8" />
+</head>
+<body>
+  <div id="app">
+    <canvas id="scene-canvas"></canvas>
+
+    <div id="loading-badge" class="loading-badge">Loading Cyber Circuit &amp; Car Rig…</div>
+
+    <!-- Top Left Cyber Telemetry Gauge -->
+    <div class="hud-left">
+      <div class="panel telemetry-card">
+        <div class="speed-row">
+          <div id="hud-gear" class="gear-box">N</div>
+          <div class="speed-stack">
+            <span id="hud-speed" class="speed-num">0</span>
+            <span class="speed-unit">KM/H</span>
+          </div>
+        </div>
+        <div class="meta-grid">
+          <div class="meta-item">
+            <span class="meta-label">FRONT STEER</span>
+            <span id="hud-steer" class="meta-val">0°</span>
+          </div>
+          <div class="meta-item">
+            <span class="meta-label">WHEEL RPM</span>
+            <span id="hud-rpm" class="meta-val">0</span>
+          </div>
+        </div>
+        <div class="meta-grid">
+          <div class="meta-item">
+            <span class="meta-label">ALTITUDE</span>
+            <span id="hud-alt" class="meta-val">0m</span>
+          </div>
+          <div class="meta-item">
+            <span class="meta-label">LAP TIME</span>
+            <span id="hud-lap" class="meta-val">0:00.0</span>
+          </div>
+        </div>
+        <div class="steer-bar-track">
+          <div id="steer-dot" class="steer-dot"></div>
+        </div>
+        <div id="hud-grav" class="gravity-pill">GRAVITY: NORMAL</div>
+        <div id="hud-takedowns" class="takedown-pill hidden">WALL HITS: 0</div>
+      </div>
+    </div>
+
+    <!-- Top Center 3D Track Switcher -->
+    <div class="hud-center">
+      <div class="panel track-bar">
+        <button class="track-btn active" data-track="mobius">🌀 Möbius Twist</button>
+        <button class="track-btn" data-track="ridge">🏔️ Ridge GP</button>
+        <button class="track-btn" data-track="canyon">🎢 Canyon Skyway</button>
+        <button class="track-btn" data-track="figure8">♾️ Figure-8</button>
+        <button class="track-btn" data-track="grid">⚡ Grid Arena</button>
+      </div>
+      <div id="track-subtitle" class="panel track-sub">90° Wall-Ride • 180° Inverted Ceiling • 360° Corkscrew Skyway</div>
+      <div id="arena-banner" class="panel arena-banner hidden">ROUND 1 — CUT OFF RIVALS!</div>
+    </div>
+
+    <!-- Top Right Controls & Neon Metallic Paint Selector -->
+    <div class="hud-right">
+      <div class="panel toolbar-card">
+        <div class="btn-group">
+          <button id="btn-cam" class="tool-btn active" title="Switch Camera View (C)">📷 Chase Cam</button>
+          <button id="btn-lights" class="tool-btn active" title="Toggle Headlights (H)">💡 Lights On</button>
+          <button id="btn-sound" class="tool-btn active" title="Toggle Engine & SFX Audio (M)">🔊 Sound On</button>
+          <button id="btn-reset" class="tool-btn" title="Reset Position (R)">↺ Reset</button>
+        </div>
+        <div class="mood-row">
+          <button id="btn-bike" class="tool-btn" title="Switch Ferrari / TRON Lightcycle (T)">🏍️ TRON Bike</button>
+          <button id="btn-mood" class="tool-btn active" title="Cycle World Mood (G)">🌃 Cyber</button>
+          <div class="swatches" title="Paint &amp; Lightcycle Neon Color">
+            <button class="swatch active" data-paint="#b91c1c" style="background:#b91c1c" aria-label="Rosso Red"></button>
+            <button class="swatch" data-paint="#00f0ff" style="background:#00f0ff" aria-label="Electric Cyan"></button>
+            <button class="swatch" data-paint="#9333ea" style="background:#9333ea" aria-label="Neon Violet"></button>
+            <button class="swatch" data-paint="#94a3b8" style="background:#94a3b8" aria-label="Graphite Silver"></button>
+            <button class="swatch" data-paint="#f1f5f9" style="background:#f1f5f9" aria-label="Pearl White"></button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom Controls + Touch / Mouse Buttons -->
+    <div class="bottom-bar">
+      <div class="touch-cluster">
+        <button id="btn-left" class="drive-btn" title="Steer Left (A / ←)">◀</button>
+        <button id="btn-right" class="drive-btn" title="Steer Right (D / →)">▶</button>
+      </div>
+
+      <div class="panel hint-pill">
+        <span><b>W / ↑</b> Gas</span>
+        <span><b>S / ↓</b> Brake &amp; Reverse</span>
+        <span><b>A / D</b> Front Wheels</span>
+        <span><b>Space</b> Drift</span>
+        <span><b>E</b> Mag-Flip</span>
+        <span><b>T</b> TRON Bike</span>
+        <span><b>G</b> Mood</span>
+        <span><b>C</b> Camera</span>
+      </div>
+
+      <div class="touch-cluster">
+        <button id="btn-flip" class="drive-btn flip" title="Mag-Flip Gravity (E)">FLIP</button>
+        <button id="btn-handbrake" class="drive-btn wide" title="Handbrake (Space)">HB</button>
+        <button id="btn-brake" class="drive-btn brake" title="Brake / Reverse (S / ↓)">BRK</button>
+        <button id="btn-gas" class="drive-btn gas" title="Throttle (W / ↑)">GAS</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./libs/three/three.module.js",
+        "three/addons/": "./libs/three/jsm/"
+      }
+    }
+  </script>
+  <script type="module" src="main.js?v=22"></script>
+</body>
+</html>
